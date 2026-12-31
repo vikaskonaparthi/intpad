@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_VERSION="1.0.19"
+APP_VERSION="1.0.20"
 python3 -c "import tkinter" 2>/dev/null || {
   echo "Python Tk is missing. Install python3-tk (Debian/Ubuntu) or python3-tkinter (Fedora)."; exit 1; }
 

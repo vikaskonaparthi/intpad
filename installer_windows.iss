@@ -2,7 +2,7 @@
 ; build_windows.ps1 builds the app folder and then runs this script.
 
 #define AppName "IntPad++"
-#define AppVersion "1.0.19"
+#define AppVersion "1.0.20"
 #define AppPublisher "Vikas"
 #define AppExe "IntPad.exe"
 
@@ -12,7 +12,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion=1.0.19.0
+VersionInfoVersion=1.0.20.0
 VersionInfoDescription=IntPad++ - Notepad++ style editor with smart search
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}

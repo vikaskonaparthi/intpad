@@ -153,9 +153,13 @@ class MarkdownView(tk.Frame):
         self.bar.pack(side=tk.RIGHT, fill=tk.Y)
         self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.text.configure(yscrollcommand=self.bar.set)
-        self.links, self.urls = 0, {}
         self._job = None
-        self._position = 0.0
+        self._position = None       # where to scroll once it is all drawn
+        # what the widget holds, in order: a block, how many lines it takes
+        # and its links as (line in the block, first column, end, url)
+        self._drawn, self._heights, self._links = [], [], []
+        self._at = 0                # blocks before the place being drawn
+        self._todo = []             # blocks still to draw there
         self.text.tag_bind("link_area", "<Button-1>", self._open_link)
         self.text.tag_bind("link_area", "<Enter>", self._over_link)
         self.text.tag_bind("link_area", "<Motion>", self._over_link)
@@ -196,9 +200,16 @@ class MarkdownView(tk.Frame):
         t.tag_raise("sel")
 
     def _url_at(self, event):
-        for name in self.text.tag_names(f"@{event.x},{event.y}"):
-            if name in self.urls:
-                return self.urls[name]
+        line, column = map(int, self.text.index(
+            f"@{event.x},{event.y}").split("."))
+        top = 1
+        for height, links in zip(self._heights, self._links):
+            if line < top + height:
+                for row, first, end, url in links:
+                    if row == line - top and first <= column < end:
+                        return url
+                return None
+            top += height
         return None
 
     def _open_link(self, event):
@@ -219,64 +230,109 @@ class MarkdownView(tk.Frame):
                 styles = [s for s in styles if s not in ("bold", "italic")]
                 styles.append("bolditalic")
             if url and re.match(r"^(https?://|mailto:)", url):
-                name = f"url{self.links}"
-                self.links += 1
-                styles += [name, "link_area"]
-                self.urls[name] = url
-            self.text.insert("end", piece, tags + tuple(styles))
+                styles.append("link_area")
+                line, column = map(int, self.text.index("draw").split("."))
+                self._found.append((line - self._top, column,
+                                    column + len(piece), url))
+            self.text.insert("draw", piece, tags + tuple(styles))
 
     def render(self, source):
-        t = self.text
+        """Show this source, drawing only the blocks that changed."""
+        t, previous, wanted = self.text, None, []
+        for kind, data in blocks(source):
+            gap = bool(previous) and not (
+                kind == previous and kind in ("item", "quote"))
+            wanted.append((gap, kind, data))
+            previous = kind
         if self._job:
-            # half drawn: where it is now is not where the reader was
             self.after_cancel(self._job)
             self._job = None
-        else:
-            self._position = t.yview()[0]
         self.style()
+        old = self._drawn
+        most = min(len(old), len(wanted))
+        start = 0
+        while start < most and old[start] == wanted[start]:
+            start += 1
+        same = 0                        # blocks at the end that can stay
+        while same < most - start and old[-1 - same] == wanted[-1 - same]:
+            same += 1
+        end = len(old) - same
+        if start == 0 and same == 0 and old:
+            if self._position is None:
+                self._position = t.yview()[0]
+        first = 1 + sum(self._heights[:start])
         t.configure(state=tk.NORMAL)
-        # link tags are kept and used again: removing thousands took seconds
-        t.delete("1.0", tk.END)
-        self.links, self.urls = 0, {}
-        self._render_some(iter(blocks(source)), None, self._position)
+        if end > start:
+            lines = sum(self._heights[start:end])
+            t.delete(f"{first}.0", f"{first + lines}.0")
+        for kept in (self._drawn, self._heights, self._links):
+            del kept[start:end]
+        t.mark_set("draw", f"{first}.0")
+        t.configure(state=tk.DISABLED)
+        self._at, self._todo = start, wanted[start:len(wanted) - same]
+        self._todo.reverse()
+        self._render_some()
 
-    def _render_some(self, rest, previous, position):
+    def _render_some(self):
         """Add blocks for a moment, then let the window breathe."""
         t = self.text
         self._job = None
         stop = time.monotonic() + 0.04
         t.configure(state=tk.NORMAL)
-        for kind, data in rest:
-            if previous and not (kind == previous and kind in ("item", "quote")):
-                t.insert("end", "\n")
-            previous = kind
-            if kind == "heading":
-                self._write(data[1], f"h{data[0]}")
-                t.insert("end", "\n")
-            elif kind == "para":
-                self._write(data)
-                t.insert("end", "\n")
-            elif kind == "item":
-                level, marker, text = data
-                t.insert("end", f"{marker}  ", (f"item{level}",))
-                self._write(text, f"item{level}")
-                t.insert("end", "\n", (f"item{level}",))
-            elif kind == "quote":
-                self._write(data, "quote")
-                t.insert("end", "\n", ("quote",))
-            elif kind == "code":
-                t.insert("end", data + "\n", ("block",))
-            elif kind == "rule":
-                t.insert("end", "\u2500" * 40 + "\n", ("rule",))
-            elif kind == "table":
-                self._table(data)
+        self._top = int(t.index("draw").split(".")[0])
+        drawn, heights, found = [], [], []
+        while self._todo:
+            block = self._todo.pop()
+            self._found = []
+            self._draw(*block)
+            line = int(t.index("draw").split(".")[0])
+            drawn.append(block)
+            heights.append(line - self._top)
+            found.append(self._found)
+            self._top = line
             if time.monotonic() > stop:
-                t.configure(state=tk.DISABLED)
-                self._job = self.after(
-                    1, self._render_some, rest, previous, position)
-                return
+                break
         t.configure(state=tk.DISABLED)
-        t.yview_moveto(position)
+        at = self._at
+        self._drawn[at:at] = drawn
+        self._heights[at:at] = heights
+        self._links[at:at] = found
+        self._at += len(drawn)
+        if self._todo:
+            self._job = self.after(1, self._render_some)
+        elif self._position is not None:
+            t.yview_moveto(self._position)
+            self._position = None
+
+    def _draw(self, gap, kind, data):
+        """Write one block at the mark. It always ends a line.
+
+        Plain text is given an empty tag list: without one Tk would copy the
+        tags of the text around it.
+        """
+        t = self.text
+        if gap:
+            t.insert("draw", "\n", ())
+        if kind == "heading":
+            self._write(data[1], f"h{data[0]}")
+            t.insert("draw", "\n", ())
+        elif kind == "para":
+            self._write(data)
+            t.insert("draw", "\n", ())
+        elif kind == "item":
+            level, marker, text = data
+            t.insert("draw", f"{marker}  ", (f"item{level}",))
+            self._write(text, f"item{level}")
+            t.insert("draw", "\n", (f"item{level}",))
+        elif kind == "quote":
+            self._write(data, "quote")
+            t.insert("draw", "\n", ("quote",))
+        elif kind == "code":
+            t.insert("draw", data + "\n", ("block",))
+        elif kind == "rule":
+            t.insert("draw", "\u2500" * 40 + "\n", ("rule",))
+        elif kind == "table":
+            self._table(data)
 
     def _table(self, rows):
         count = max(len(r) for r in rows)
@@ -289,13 +345,13 @@ class MarkdownView(tk.Frame):
             for i, cell in enumerate(row):
                 self._write(cell, *tags)
                 self.text.insert(
-                    "end", " " * (widths[i] - len(plain[n][i])), tags)
+                    "draw", " " * (widths[i] - len(plain[n][i])), tags)
                 if i < count - 1:
-                    self.text.insert("end", "  \u2502  ", ("table", "muted"))
-            self.text.insert("end", "\n")
+                    self.text.insert("draw", "  \u2502  ", ("table", "muted"))
+            self.text.insert("draw", "\n", ())
             if n == 0:
                 self.text.insert(
-                    "end", "\u2500\u253c\u2500".join(
+                    "draw", "\u2500\u253c\u2500".join(
                         "\u2500" * (w + 1) for w in widths) + "\n",
                     ("table", "muted"))
 

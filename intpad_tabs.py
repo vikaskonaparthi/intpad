@@ -358,8 +358,7 @@ class TabFeatures:
         return event.action
 
     def open_dropped(self, paths):
+        self.open_many([p for p in paths if Path(p).is_file()])
         for path in paths:
-            if Path(path).is_file():
-                self.open_path(path)
-            elif Path(path).is_dir():
+            if Path(path).is_dir():
                 self.show_workspace(path)

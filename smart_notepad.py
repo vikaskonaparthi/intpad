@@ -26,6 +26,7 @@ import subprocess
 import sys
 import bisect
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 import tkinter as tk
@@ -71,7 +72,7 @@ import tkinter.font as tkfont
 from tkinter import filedialog, ttk
 
 APP_NAME = "IntPad++"
-APP_VERSION = "1.0.19"
+APP_VERSION = "1.0.20"
 APP_TAGLINE = "IntPad++ - notes that understand what you mean"
 DEV_NAME = "Vikas"
 
@@ -2293,9 +2294,12 @@ class IntPadApp(ImportFeatures, EditMenuFeatures, ViewMenuFeatures, RunFeatures,
             if child not in order:
                 child.destroy()
         if self.tab_inner.pack_slaves() != order:
-            for child in self.tab_inner.pack_slaves():
-                child.pack_forget()
-            for pill in order:
+            shown = self.tab_inner.pack_slaves()
+            if order[:len(shown)] != shown:
+                for child in shown:
+                    child.pack_forget()
+                shown = []
+            for pill in order[len(shown):]:         # often just a new one
                 pill.pack(side=tk.LEFT, padx=(6, 0), pady=(5, 5))
         self.tab_inner.update_idletasks()
         self._on_tab_inner_configure()
@@ -3100,8 +3104,46 @@ class IntPadApp(ImportFeatures, EditMenuFeatures, ViewMenuFeatures, RunFeatures,
             initialdir=str(Path(self.config["folders"][0])
                            if self.config.get("folders") else Path.home()),
         )
-        for path in paths:
-            self.open_path(path)
+        self.open_many(paths)
+
+    def open_many(self, paths):
+        """Open files a few at a time, so the window never stops."""
+        paths = [str(p) for p in paths]
+        waiting = getattr(self, "_to_open", None)
+        if waiting is not None:             # still busy with earlier ones
+            waiting.extend(paths)
+            return
+        if len(paths) < 4:
+            for path in paths:
+                self.open_path(path)
+            return
+        self._to_open = paths[1:]
+        shown = self.open_path(paths[0])
+        self.root.after(1, self._open_some, shown or self.active, None, 1)
+
+    def _open_some(self, shown, last, count):
+        stop = time.monotonic() + 0.04
+        waiting = self._to_open
+        try:
+            while waiting and time.monotonic() < stop:
+                last = self.open_path(waiting.pop(0), activate=False) or last
+                count += 1
+        except tk.TclError:                 # the window was closed
+            self._to_open = None
+            return
+        if waiting:
+            self.status(f"Opening files: {count} of {count + len(waiting)}")
+            self.root.after(1, self._open_some, shown, last, count)
+            return
+        self._to_open = None
+        save_config(self.config)
+        self._refresh_recent_menu()
+        # the last file is shown, unless the user went to another tab or typed
+        if last in self.docs and self.active is shown and not (
+                shown is not None and shown.doc.dirty):
+            self.select_tab(last)
+        self.refresh_tabs()
+        self.status(f"Opened {count} files")
 
     def open_path(self, path, line=None, activate=True):
         try:
@@ -3362,8 +3404,9 @@ class IntPadApp(ImportFeatures, EditMenuFeatures, ViewMenuFeatures, RunFeatures,
         recent = [p for p in self.config.get("recent", []) if p != path]
         recent.insert(0, path)
         self.config["recent"] = recent[:15]
-        save_config(self.config)
-        self._refresh_recent_menu()
+        if getattr(self, "_to_open", None) is None:     # else once, at the end
+            save_config(self.config)
+            self._refresh_recent_menu()
 
     # ---------------- library index ----------------
     def add_folder(self):
@@ -4522,8 +4565,7 @@ def main():
     app = IntPadApp(root)
     if IS_MAC:
         def _open_docs(*paths):
-            for p in paths:
-                app.open_path(p)
+            app.open_many(paths)
         try:
             root.createcommand("::tk::mac::OpenDocument", _open_docs)
             root.createcommand("::tk::mac::Quit", app.on_close)
@@ -4533,9 +4575,7 @@ def main():
     if len(args) == 3 and args[0] == "--compare":
         root.after(300, app.compare_paths, args[1], args[2])
         args = []
-    for arg in args:
-        if Path(arg).is_file():
-            app.open_path(arg)
+    app.open_many([arg for arg in args if Path(arg).is_file()])
     root.mainloop()
 
 

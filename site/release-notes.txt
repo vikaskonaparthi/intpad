@@ -1,3 +1,8 @@
+## 1.0.20
+- Opening many files at once no longer freezes the window.
+- Big Markdown previews redraw only what you changed, so edits show at once.
+- Mac: typing a symbol no longer runs a shortcut, and no stray accents appear.
+
 ## 1.0.19
 - Option shortcuts and Cmd+Y redo now work on the Mac.
 

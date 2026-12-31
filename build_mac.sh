@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_VERSION="1.0.19"
+APP_VERSION="1.0.20"
 DMG_NAME="IntPad++-${APP_VERSION}.dmg"
 
 echo "==> Preparing Python environment"
@@ -65,10 +65,10 @@ fi
 #
 # After creating the DMG, notarize and staple it:
 #
-#   xcrun notarytool submit "dist/IntPad++-1.0.19.dmg" \
+#   xcrun notarytool submit "dist/IntPad++-1.0.20.dmg" \
 #     --apple-id "you@example.com" --team-id "TEAMID" \
 #     --password "app-specific-password" --wait
-#   xcrun stapler staple "dist/IntPad++-1.0.19.dmg"
+#   xcrun stapler staple "dist/IntPad++-1.0.20.dmg"
 # ---------------------------------------------------------------------------
 
 echo "==> Building DMG"
